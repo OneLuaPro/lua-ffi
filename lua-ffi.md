@@ -1,6 +1,6 @@
 # lua-ffi
 
-**lua-ffi** is a portable and lightweight C Foreign Function Interface (FFI) extension for Lua. Based on libffi, it allows Lua scripts to call C functions and use C data types directly without the need to compile C wrapper code. It aims for high compatibility with the LuaJIT FFI syntax.
+**lua-ffi** is a portable and lightweight C Foreign Function Interface (FFI) extension for Lua. Based on libffi, it allows Lua scripts to call C functions and use C data types directly without the need to compile C wrapper code. The syntax follows the LuaJIT FFI, but only a part of its abilities is available, see [Differences from LuaJIT](USAGE.md#differences-from-luajit).
 
 ## Features
 
@@ -20,7 +20,7 @@ The integrated lexer recognizes a wide range of standard and system types native
 | Filesystem (POSIX)   | `ino_t`, `dev_t`, `mode_t`, `off_t`, `nlink_t`, `blksize_t`, `blkcnt_t` |
 | Process & Identity   | `pid_t`, `uid_t`, `gid_t`                                    |
 | Memory & Time        | `size_t`, `ssize_t`, `time_t`, `useconds_t`, `suseconds_t`   |
-| Complex Syntax       | Pointers (`*`), Arrays (`[ ]`), `struct`, `union`, `typedef`, variadic functions (`...`) |
+| Complex Syntax       | Pointers (`*`), Arrays (`[ ]`), `struct`, `union`, `enum`, `typedef`, variadic functions (`...`) |
 
 ## Example
 
@@ -57,10 +57,9 @@ if is_windows then
     local ft = ffi.new('FILETIME')
     ffi.C.GetSystemTimeAsFileTime(ft)
 
-    -- Convert cdata values to standard Lua numbers immediately.
-    -- This avoids "arithmetic on a cdata value" errors.
-    local h = tonumber(ft.dwHighDateTime)
-    local l = tonumber(ft.dwLowDateTime)
+    -- Fields of a structure are Lua numbers, no conversion is needed.
+    local h = ft.dwHighDateTime
+    local l = ft.dwLowDateTime
 
     -- Calculation: (High << 32) + Low
     local ull = (h * 4294967296) + l
@@ -78,7 +77,7 @@ else
         print('Error calling gettimeofday')
     else
         print('POSIX System Time:')
-        print('Seconds:', tonumber(tv.tv_sec), 'Microseconds:', tonumber(tv.tv_usec))
+        print('Seconds:', tv.tv_sec, 'Microseconds:', tv.tv_usec)
     end
 end
 ```
@@ -128,7 +127,7 @@ Objects are created using `ffi.new`. These objects are managed by the automatic 
 
 Converting `cdata` (C data types) into native Lua numbers is essential to prevent "arithmetic on a cdata value" errors during calculations.
 
-- **Explicit Casting:** Use `tonumber()` to cast simple numeric types into Lua numbers.
+- **Explicit Casting:** Use `ffi.tonumber()` to convert numeric cdata, for example from `ffi.new("int")`, into Lua numbers. The standard function `tonumber()` returns `nil` for cdata. Fields of structures and results of C functions are Lua numbers already.
 - **64-bit Calculations:** When combining two 32-bit values (High/Low) into a single timestamp, use the formula `(high * 4294967296) + low`. This keeps the value within the precision limits of standard Lua doubles.
 
 ### Error Handling

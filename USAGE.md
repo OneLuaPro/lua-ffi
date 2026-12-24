@@ -20,9 +20,7 @@ hello
 
 Please keep this in mind when testing the following examples. Simply load `libc` as shown above and replace all subsequent mentions of `ffi.C` with `libc`.
 
-> [!TIP]
->
-> If you are using an older system like Windows 7 and `ucrtbase` is not found, try loading the legacy runtime with `ffi.load("msvcrt")` instead.
+> **Tip:** If you are using an older system like Windows 7 and `ucrtbase` is not found, try loading the legacy runtime with `ffi.load("msvcrt")` instead.
 
 ## Loading the FFI Library
 
@@ -213,7 +211,7 @@ Important behavior:
 
 ## Type Utilities
 
-## `ffi.typeof(ct)`
+### `ffi.typeof(ct)`
 
 Returns canonical ctype object.
 
@@ -221,7 +219,7 @@ Returns canonical ctype object.
 local t = ffi.typeof("struct Point")
 ```
 
-## `ffi.istype(ct, obj)`
+### `ffi.istype(ct, obj)`
 
 Returns true if `obj` has exactly the same canonical ctype.
 
@@ -230,7 +228,7 @@ local p = ffi.new("int", 1)
 assert(ffi.istype("int", p))
 ```
 
-## `ffi.sizeof(ct)`
+### `ffi.sizeof(ct)`
 
 Returns byte size of a type or cdata value.
 
@@ -238,7 +236,7 @@ Returns byte size of a type or cdata value.
 local sz = ffi.sizeof("struct Point")
 ```
 
-## `ffi.offsetof(ct, field)`
+### `ffi.offsetof(ct, field)`
 
 Returns the byte offset for record fields. For a bitfield, returns the offset of its first occupied byte (one return value, without a bit offset or width).
 
@@ -248,7 +246,7 @@ local off = ffi.offsetof("struct Point", "y")
 
 Returns `nil` when field is not found.
 
-## `ffi.addressof(cdata)`
+### `ffi.addressof(cdata)`
 
 Returns a pointer cdata to the underlying storage.
 
@@ -260,7 +258,7 @@ pv[0] = 99
 
 ## Data Conversion Helpers
 
-## `ffi.tonumber(cdata)`
+### `ffi.tonumber(cdata)`
 
 Converts scalar numeric cdata to Lua number/integer.
 
@@ -271,7 +269,7 @@ assert(ffi.tonumber(v) == 42)
 
 Returns `nil` for non-numeric cdata (for example records).
 
-## `ffi.string(cdata[, len])`
+### `ffi.string(cdata[, len])`
 
 Converts char pointer/array (or raw memory with explicit length) to Lua string.
 
@@ -283,7 +281,7 @@ assert(ffi.string(s, 3) == "hel")
 
 With explicit `len`, pointer/array/record memory can be read as bytes.
 
-## `ffi.copy(dst, src[, len])`
+### `ffi.copy(dst, src[, len])`
 
 Copies memory to destination cdata.
 
@@ -293,7 +291,7 @@ ffi.copy(dst, "abc")       -- writes NUL terminator too
 ffi.copy(dst, "xyz", 2)    -- raw copy of 2 bytes
 ```
 
-## `ffi.fill(dst, len[, c])`
+### `ffi.fill(dst, len[, c])`
 
 `memset` style fill.
 
@@ -376,8 +374,10 @@ Assignment to const-qualified targets is rejected.
 ### Equality
 
 - Pointer cdata compares pointer values.
-- Numeric scalar cdata compares by converted Lua numeric value.
-- `nil` comparison works for pointer-null checks.
+- Numeric scalar cdata cannot be compared directly, not even with a Lua number. Convert
+  it with `ffi.tonumber` first.
+- Compare with `ffi.nullptr` to find null pointers. A comparison with `nil` is always
+  `false`, because Lua does not ask the module when the types are different.
 
 ### Calling function cdata
 
@@ -396,11 +396,11 @@ Vararg declarations are supported.
 
 ## Exported Variables
 
-## `ffi._VERSION`
+### `ffi._VERSION`
 
 Version string.
 
-## `ffi.nullptr`
+### `ffi.nullptr`
 
 Canonical null pointer cdata.
 
@@ -435,6 +435,33 @@ ffi.copy(st.name, "alice")
 
 ffi.C.printf("name=%s age=%d\n", st.name, st.age)
 ```
+
+On Windows load `msvcrt` instead of `ucrtbase` for this example, because `ucrtbase` does
+not export `printf`.
+
+## Differences from LuaJIT
+
+The functions have the same names as in the `ffi` module of LuaJIT, but lua-ffi supports
+only a part of its abilities. Libraries written for LuaJIT often need changes.
+
+| LuaJIT | lua-ffi |
+| --- | --- |
+| `p + 1`, `p2 - p1`, `p1 < p2` with pointers | Not available, use an index: `p[1]` |
+| Arithmetic with `int64_t` and other scalar cdata | Not available, use `ffi.tonumber(x)`. Results of C functions and fields of records are Lua numbers already. |
+| `tonumber(cdata)` | Returns `nil`, use `ffi.tonumber(cdata)` |
+| `ptr == nil` for null pointers | Always `false`, use `ptr == ffi.nullptr` |
+| `Point(1, 2)`, `ffi.new("int[3]", 1, 2, 3)` | One table as initializer: `ffi.new("struct Point", {1, 2})` |
+| `struct node { struct node *next; };` and structs that are only declared | Not available, use `void *` for the pointer |
+| Function pointers as fields of a struct | Declare a `typedef` for the pointer first |
+| Calling a function pointer from Lua | Not available, function pointers can only be passed to C |
+| Repeated declaration of the same function | Is an error, call `ffi.cdef` only once |
+| `int[2][3]`, `static const`, `extern`, `__stdcall` | Not available |
+| `uintptr_t`, `intptr_t`, `wchar_t` | Not available, on 64-bit Windows use `uint64_t`, `int64_t`, `uint16_t` |
+| All metamethods in `ffi.metatype` | Only `__index` and `__tostring` |
+| `ffi.os`, `ffi.arch`, `ffi.abi`, `ffi.alignof` | Not available |
+
+Only lua-ffi has `ffi.addressof`, `ffi.tonumber`, `ffi.nullptr` and the operator `#` for
+arrays.
 
 ## Common Pitfalls
 

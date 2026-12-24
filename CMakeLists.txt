@@ -134,8 +134,25 @@ install(TARGETS lua-ffi
 )
 
 # Docs and Tests
+find_program(PANDOC_EXECUTABLE pandoc DOC "Path to pandoc executable")
+if(NOT PANDOC_EXECUTABLE)
+  message(FATAL_ERROR "Pandoc not found, it is needed to create USAGE.html.")
+endif()
+set(USAGE_HTML "${CMAKE_CURRENT_BINARY_DIR}/USAGE.html")
+add_custom_command(
+  OUTPUT "${USAGE_HTML}"
+  COMMAND ${PANDOC_EXECUTABLE} USAGE.md -f gfm -t html5 -s
+  --shift-heading-level-by=-1 --toc --toc-depth=2
+  --embed-resources --css docs/usage.css -o "${USAGE_HTML}"
+  DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/USAGE.md"
+  "${CMAKE_CURRENT_SOURCE_DIR}/docs/usage.css"
+  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+  COMMENT "Converting USAGE.md to USAGE.html"
+  VERBATIM
+)
+add_custom_target(lua-ffi_doc ALL DEPENDS "${USAGE_HTML}")
 install(
-  FILES USAGE.html
+  FILES "${USAGE_HTML}"
   DESTINATION ${INSTALL_DOCDIR}
   COMPONENT doc
 )
