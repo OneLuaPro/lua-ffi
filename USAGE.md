@@ -59,6 +59,7 @@ ffi.cdef([[
 - Basic C scalar types supported by this project.
 - `typedef` declarations.
 - `struct` and `union` declarations (including nested/anonymous members).
+- Named and anonymous `enum` declarations, including integer constant expressions.
 - Packed attribute parsing (`__attribute__((packed))`).
 - Struct bitfields with named members for a shared integer base type (for example `unsigned int a:3; unsigned int b:5;`).
 - Function declarations and function pointer types.
@@ -69,8 +70,26 @@ ffi.cdef([[
 - Declarations are additive.
 - Redefinition of known symbols is rejected.
 - `cdef` is for declarations only (no function definitions).
+- A `struct` or `union` with a name must be defined in `ffi.cdef`. Other functions such as
+  `ffi.new` accept the name of a defined type or an anonymous definition.
+- Enum definitions belong in `ffi.cdef`; type expressions may reference an enum tag
+  after it has been defined.
+- Enum constants accept decimal, octal and hexadecimal integer literals with
+  `U`/`L`/`LL` suffixes, earlier enum constants, parentheses, arithmetic, shifts,
+  comparisons, logical operators, bitwise operators and `?:`.
+- On Windows every enum is stored as a 32-bit `int`, as in MSVC. Values outside of
+  that range can be declared as constants, but do not fit into a variable of the enum type.
+- Enum storage follows the compiler used to build lua-ffi, including
+  `-fshort-enums`. The C library and lua-ffi must use matching enum ABI options.
+- Enum constants outside the exact numeric range of the active Lua version are
+  subject to the same integer-range or floating-point precision limits as other
+  scalar cdata conversions.
 - Current bitfield limits: anonymous bitfields (such as `:0`), mixed base integer types in one record, and unions with bitfields are rejected.
 - Calling C functions or callbacks with by-value record types that contain bitfields is currently not supported.
+- Bitfield layout follows the default Linux ABI for GCC and Clang on i686, x86-64 (LP64), ARM EABI (little-endian), AArch64 (little-endian, LP64), MIPS o32 (both endiannesses), and RISC-V64 LP64D. On Windows it follows the Microsoft layout, as used by MSVC and Intel compilers. Other target ABIs reject bitfield declarations.
+- Named bitfields can be interleaved with ordinary members and used in packed structs, nested records and arrays. Access touches only the bytes occupied by the field.
+- This does not support options that change the ABI of the target, such as `-mms-bitfields` on Linux, `-fpack-struct`, `-funsigned-bitfields`, or `#pragma pack`. Declarations and the C library must use the same ABI and packing attributes. Bitfield access is for ordinary memory, not volatile/MMIO access-width guarantees.
+- Plain `char` uses the target compiler's signedness; `signed char` and `unsigned char` remain explicit. Integer cdata of the same base type preserves all bits when assigned to a bitfield. Lua numeric results retain Lua's usual integer range / floating-point precision limits.
 
 ### Default basic types supported
 
@@ -93,6 +112,22 @@ Use this object to access declared system C functions.
 ```lua
 ffi.cdef([[ int puts(const char *s); ]])
 ffi.C.puts("hello")
+```
+
+Enum constants are also available through `ffi.C` and every object returned by
+`ffi.load`:
+
+```lua
+ffi.cdef([[
+    enum {
+        COLOR_RED,
+        COLOR_GREEN = 4,
+        COLOR_BLUE
+    };
+]])
+
+assert(ffi.C.COLOR_RED == 0)
+assert(ffi.C.COLOR_BLUE == 5)
 ```
 
 ### `ffi.load(path[, global])`
@@ -205,7 +240,7 @@ local sz = ffi.sizeof("struct Point")
 
 ## `ffi.offsetof(ct, field)`
 
-Returns field offset for record types.
+Returns the byte offset for record fields. For a bitfield, returns the offset of its first occupied byte (one return value, without a bit offset or width).
 
 ```lua
 local off = ffi.offsetof("struct Point", "y")
@@ -361,7 +396,7 @@ Vararg declarations are supported.
 
 ## Exported Variables
 
-## `ffi.VERSION`
+## `ffi._VERSION`
 
 Version string.
 

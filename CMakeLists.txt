@@ -56,7 +56,7 @@ project(lua-ffi LANGUAGES C)
 set(CMAKE_VERBOSE_MAKEFILE ON)
 # Version settings
 set(LUA_FFI_VERSION_MAJOR 1)
-set(LUA_FFI_VERSION_MINOR 1)
+set(LUA_FFI_VERSION_MINOR 3)
 set(LUA_FFI_VERSION_PATCH 0)
 
 # ------------------------------------------------------------------------------
@@ -90,7 +90,7 @@ message(STATUS "C compiler flags: ${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${CMAKE_BUILD
 
 # ------------------------------------------------------------------------------
 # lua-ffi DLL
-configure_file(${CMAKE_CURRENT_SOURCE_DIR}/config.h.in ${CMAKE_CURRENT_BINARY_DIR}/config.h)
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/config.h.in ${CMAKE_CURRENT_BINARY_DIR}/config.h)
 find_package(dlfcn-win32 CONFIG REQUIRED)
 
 # requires ailability of winflexbison, as cmake's flex_target() does not exist
@@ -101,9 +101,9 @@ set(FLEX_FILES
 )
 add_custom_command(OUTPUT ${FLEX_FILES}
   COMMAND ${LUA_HINTS}/bin/win_flex.exe --wincompat -o ${CMAKE_CURRENT_BINARY_DIR}/lex.c
-  --header-file=${CMAKE_CURRENT_BINARY_DIR}/lex.h ${CMAKE_CURRENT_SOURCE_DIR}/lex.l
+  --header-file=${CMAKE_CURRENT_BINARY_DIR}/lex.h ${CMAKE_CURRENT_SOURCE_DIR}/src/lex.l
   COMMAND ${CMAKE_COMMAND} -E touch ${FLEX_FILES}
-  DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/lex.l"
+  DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/lex.l"
   COMMENT "Generating lex.c and lex.h"
 )
 add_custom_target(do_flex DEPENDS ${FLEX_FILES})
@@ -113,7 +113,7 @@ add_dependencies(lua-ffi do_flex)
 
 # setup lua include directory
 target_include_directories(lua-ffi PRIVATE ${LIBLUA_INCLUDEDIR}
-  ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+  ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_BINARY_DIR})
 
 # requires static build of libffi
 target_compile_definitions(lua-ffi PRIVATE
@@ -124,7 +124,7 @@ target_link_libraries(lua-ffi PRIVATE liblua libffi ws2_32 dlfcn-win32::dl)
 set_target_properties(lua-ffi PROPERTIES OUTPUT_NAME ffi PREFIX "")
 
 # plattform-independend sources
-target_sources(lua-ffi PRIVATE helper.h token.h ffi.c ${CMAKE_CURRENT_BINARY_DIR}/lex.c
+target_sources(lua-ffi PRIVATE src/helper.h src/token.h src/ffi.c ${CMAKE_CURRENT_BINARY_DIR}/lex.c
   ${CMAKE_CURRENT_BINARY_DIR}/lex.h)
 
 # Install
@@ -148,90 +148,13 @@ install(
 # ------------------------------------------------------------------------------
 # Keep original CMakeLists.txt untouched
 else()
-cmake_minimum_required(VERSION 3.5)
+cmake_minimum_required(VERSION 3.10)
 
 project(lua-ffi C)
 
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
 include(FindPkgConfig)
 
-# Version settings
-set(LUA_FFI_VERSION_MAJOR 1)
-set(LUA_FFI_VERSION_MINOR 3)
-set(LUA_FFI_VERSION_PATCH 0)
-
-# Define options for selecting Lua versions
-option(USE_LUA51 "Force select Lua5.1")
-option(USE_LUA52 "Force select Lua5.2")
-option(USE_LUA53 "Force select Lua5.3")
-option(USE_LUA54 "Force select Lua5.4")
-
-# Helper function to find and include Lua
-function(find_and_include_lua version)
-    pkg_search_module(LUA lua-${version})
-    if (LUA_FOUND)
-        include_directories(${LUA_INCLUDE_DIRS})
-    else()
-        message(FATAL_ERROR "Liblua${version} is required.")
-    endif()
-endfunction()
-
-if (LUA_INCLUDE_DIR)
-    include_directories(${LUA_INCLUDE_DIR})
-else()
-    # Check which Lua version to use
-    if(USE_LUA51)
-        find_and_include_lua(5.1)
-        set(LUA_VERSION_MAJOR 5)
-        set(LUA_VERSION_MINOR 1)
-    elseif(USE_LUA52)
-        find_and_include_lua(5.2)
-        set(LUA_VERSION_MAJOR 5)
-        set(LUA_VERSION_MINOR 2)
-    elseif(USE_LUA53)
-        find_and_include_lua(5.3)
-        set(LUA_VERSION_MAJOR 5)
-        set(LUA_VERSION_MINOR 3)
-    elseif(USE_LUA54)
-        find_and_include_lua(5.4)
-        set(LUA_VERSION_MAJOR 5)
-        set(LUA_VERSION_MINOR 4)
-    else()
-        find_package(Lua REQUIRED)
-        include_directories(${LUA_INCLUDE_DIR})
-    endif()
-endif()
-
-find_package(FLEX REQUIRED)
-
-pkg_search_module(LIBFFI libffi)
-if (NOT LIBFFI_FOUND)
-    message(FATAL_ERROR "libffi is required.")
-endif()
-
-add_compile_options(-D_GNU_SOURCE -DLUA_USE_LINUX -Os -Wall -Werror --std=gnu99 -fno-strict-aliasing)
-
-# configure a header file to pass some of the CMake settings to the source code
-configure_file(${CMAKE_CURRENT_SOURCE_DIR}/config.h.in ${CMAKE_CURRENT_BINARY_DIR}/config.h)
-
-include_directories(${LIBFFI_INCLUDE_DIRS} ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
-
-if (NOT LUA_INSTALL_PREFIX)
-    if (LUA_VERSION_MAJOR AND LUA_VERSION_MINOR)
-        set(LUA_INSTALL_PREFIX lib/lua/${LUA_VERSION_MAJOR}.${LUA_VERSION_MINOR})
-    else()
-        set(LUA_INSTALL_PREFIX lib/lua)
-    endif()
-endif()
-
-flex_target(cparser lex.l ${CMAKE_CURRENT_BINARY_DIR}/lex.c
-    DEFINES_FILE ${CMAKE_CURRENT_BINARY_DIR}/lex.h)
-
-add_library(lffi MODULE ffi.c ${CMAKE_CURRENT_BINARY_DIR}/lex.c)
-target_link_libraries(lffi PRIVATE ${LIBFFI_LIBRARIES})
-set_target_properties(lffi PROPERTIES OUTPUT_NAME ffi PREFIX "")
-
-install(
-    TARGETS lffi
-    DESTINATION ${LUA_INSTALL_PREFIX}
-)
+add_subdirectory(src)
 endif()

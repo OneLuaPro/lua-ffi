@@ -127,6 +127,41 @@ end
 print("Done.\n")
 
 
+-- Bitfields use the layout of the Microsoft compiler
+print("Testing bitfields in Microsoft layout ...")
+ffi.cdef([[
+   struct wintest_bits { unsigned int a:3; unsigned int b:5; unsigned char c; };
+   struct wintest_units { unsigned int a:20; unsigned int b:20; };
+]])
+local bits = ffi.new("struct wintest_bits")
+bits.a, bits.b, bits.c = 5, 17, 200
+assert(bits.a == 5 and bits.b == 17 and bits.c == 200)
+assert(ffi.sizeof("struct wintest_bits") == 8)
+assert(ffi.offsetof("struct wintest_bits", "c") == 4)
+assert(ffi.sizeof("struct wintest_units") == 8)
+assert(ffi.offsetof("struct wintest_units", "b") == 4)
+print("   PASSED")
+print("Done.\n")
+
+
+-- ffi.copy() with a pointer writes to the memory behind the pointer
+print("Testing ffi.copy() through a pointer ...")
+local target = ffi.new("char[16]")
+ffi.copy(ffi.cast("char *", target), "abc")
+assert(ffi.string(target) == "abc")
+print("   PASSED")
+print("Done.\n")
+
+
+-- Enum constants
+print("Testing enum declarations ...")
+ffi.cdef([[ enum wintest_color { WINTEST_RED, WINTEST_GREEN = 4, WINTEST_BLUE }; ]])
+assert(ffi.C.WINTEST_BLUE == 5)
+assert(ffi.sizeof("enum wintest_color") == 4)
+print("   PASSED")
+print("Done.\n")
+
+
 -- DLL load and usage
 local dllfile <const> = "C:/Windows/System32/nicaiu.dll"
 print(string.format("Testing NIDAQmx DLL access using %s ...",dllfile))
