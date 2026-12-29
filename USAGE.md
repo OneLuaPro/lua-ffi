@@ -394,6 +394,29 @@ Vararg declarations are supported.
 
 `#cdata` is supported for arrays and returns element count.
 
+## Threads and Lanes
+
+Several Lua states can use the module at the same time, each in its own thread, for
+example with [Lua Lanes](https://github.com/LuaLanes/lanes).
+
+- Every lane loads the module itself with `require("ffi")` and has its own declarations.
+  What was declared with `ffi.cdef` in one lane is unknown in the others.
+- The C functions that are called must be thread-safe themselves.
+
+```lua
+local lanes = require("lanes").configure()
+
+local function worker(id)
+    local ffi = require("ffi")
+    ffi.cdef("struct result { int id; double value; };")
+    local r = ffi.new("struct result", { id, id / 2 })
+    return r.value
+end
+
+local lane = lanes.gen("*", worker)(5)
+print(lane[1])   -- 2.5
+```
+
 ## Exported Variables
 
 ### `ffi._VERSION`

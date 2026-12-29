@@ -50,6 +50,12 @@
 #include "token.h"
 #include "lex.h"
 
+#ifdef _MSC_VER
+#define THREAD_LOCAL __declspec(thread)
+#else
+#define THREAD_LOCAL __thread
+#endif
+
 #define MAX_RECORD_FIELDS   30
 #define MAX_FUNC_ARGS       30
 
@@ -210,6 +216,52 @@ struct clib {
     void *h;
 };
 
+/*
+ * dlfcn-win32 is not thread-safe, so its functions run under a lock. The lock
+ * is never held while Lua runs: a garbage collection could call clib_gc().
+ */
+#ifdef _WINDLL
+static SRWLOCK dl_lock = SRWLOCK_INIT;
+#define DL_LOCK()   AcquireSRWLockExclusive(&dl_lock)
+#define DL_UNLOCK() ReleaseSRWLockExclusive(&dl_lock)
+#else
+#define DL_LOCK()
+#define DL_UNLOCK()
+#endif
+
+static void *clib_open(const char *path, int flags, char *err, size_t size)
+{
+    void *h;
+
+    DL_LOCK();
+    h = dlopen(path, flags);
+    if (!h) {
+        const char *msg = dlerror();
+        snprintf(err, size, "%s", msg ? msg : "dlopen() failed");
+    }
+    DL_UNLOCK();
+
+    return h;
+}
+
+static void *clib_sym(void *h, const char *name)
+{
+    void *sym;
+
+    DL_LOCK();
+    sym = dlsym(h, name);
+    DL_UNLOCK();
+
+    return sym;
+}
+
+static void clib_close(void *h)
+{
+    DL_LOCK();
+    dlclose(h);
+    DL_UNLOCK();
+}
+
 static const char *crecord_registry;
 static const char *cenum_registry;
 static const char *cenum_constant_registry;
@@ -219,6 +271,26 @@ static const char *ctype_registry;
 static const char *ctdef_registry;
 static const char *clib_registry;
 static const char *cdata_refs_mt;
+
+/*
+ * State of a running parse. Every parse has a scanner of its own, so several
+ * Lua states can parse at the same time, each in its own thread. A finalizer
+ * that runs during a parse may start another one in the same thread, prev
+ * leads back to the interrupted parse.
+ */
+struct cparse {
+    yyscan_t scanner;
+    struct cparse *prev;
+};
+
+static THREAD_LOCAL struct cparse *cparse_current;
+
+/* The parser functions always use the scanner of the current parse */
+#define yylex()         yylex(cparse_current->scanner)
+#define yyget_text()    yyget_text(cparse_current->scanner)
+#define yyget_leng()    yyget_leng(cparse_current->scanner)
+#define yyget_lineno()  yyget_lineno(cparse_current->scanner)
+#define yyget_extra()   yyget_extra(cparse_current->scanner)
 
 enum cenum_probe_u8 {
     CENUM_PROBE_U8_MIN = 0,
@@ -2194,7 +2266,7 @@ static int clib_index(lua_State *L)
 
     ct = ctype_lookup(L, &match, false);
 
-    sym = dlsym(lib->h, name);
+    sym = clib_sym(lib->h, name);
     if (!sym)
         return luaL_error(L, "undefined function '%s'", name);
 
@@ -2223,7 +2295,7 @@ static int clib_gc(lua_State *L)
     void *h = lib->h;
 
     if (h != RTLD_DEFAULT)
-        dlclose(h);
+        clib_close(h);
 
     lua_pushnil(L);
     lua_rawsetp(L, LUA_REGISTRYINDEX, lib);
@@ -2259,25 +2331,28 @@ static void ctype_to_ptr(lua_State *L, struct ctype *ct)
     ct->ptr = ptr;
 }
 
-extern char *lex_err;
-
-static void cparse_begin(const char *str, size_t len, int line)
+static void cparse_begin(lua_State *L, struct cparse *cp, const char *str, size_t len, int line)
 {
-    lex_err = NULL;
-    yy_scan_bytes(str, len);
-    yyset_lineno(line);
+    if (yylex_init(&cp->scanner))
+        luaL_error(L, "no mem");
+
+    cp->prev = cparse_current;
+    cparse_current = cp;
+
+    yy_scan_bytes(str, len, cp->scanner);
+    yyset_lineno(line, cp->scanner);
 }
 
-static void cparse_end(void)
+static void cparse_end(struct cparse *cp)
 {
-    yylex_destroy();
-    lex_err = NULL;
+    cparse_current = cp->prev;
+    yylex_destroy(cp->scanner);
 }
 
 static inline int cparse_check_tok(lua_State *L, int tok)
 {
-    if (!tok && lex_err)
-        return luaL_error(L, "%d:%s", yyget_lineno(), lex_err);
+    if (!tok && yyget_extra())
+        return luaL_error(L, "%d:%s", yyget_lineno(), yyget_extra());
     return tok;
 }
 
@@ -4142,6 +4217,7 @@ static int lua_ffi_cdef(lua_State *L)
 {
     size_t len;
     const char *str = luaL_checklstring(L, 1, &len);
+    struct cparse cp;
     lua_Debug ar;
     int status;
 
@@ -4149,10 +4225,10 @@ static int lua_ffi_cdef(lua_State *L)
     lua_getinfo(L, "nSl", &ar);
 
     lua_pushcfunction(L, lua_ffi_cdef_parse);
-    cparse_begin(str, len, ar.currentline);
+    cparse_begin(L, &cp, str, len, ar.currentline);
     status = lua_pcall(L, 0, 0, 0);
 
-    cparse_end();
+    cparse_end(&cp);
 
     if (status)
         return lua_error(L);
@@ -4166,11 +4242,11 @@ static int load_lib(lua_State *L, const char *path, bool global)
     void *h;
 
     if (path) {
-        h = dlopen(path, RTLD_LAZY | (global ? RTLD_GLOBAL : RTLD_LOCAL));
-        if (!h) {
-            const char *err = dlerror();
-            return luaL_error(L, "%s", err ? err : "dlopen() failed");
-        }
+        char err[1024];
+
+        h = clib_open(path, RTLD_LAZY | (global ? RTLD_GLOBAL : RTLD_LOCAL), err, sizeof(err));
+        if (!h)
+            return luaL_error(L, "%s", err);
     } else {
         h = RTLD_DEFAULT;
     }
@@ -4241,6 +4317,7 @@ static struct ctype *lua_check_ct(lua_State *L, bool *va, bool keep)
             .flexible = va ? *va : false,
             .array_size = -1
         };
+        struct cparse cp;
         lua_Debug ar;
         int status;
 
@@ -4249,9 +4326,9 @@ static struct ctype *lua_check_ct(lua_State *L, bool *va, bool keep)
 
         lua_pushcfunction(L, lua_check_ct_parse);
         lua_pushlightuserdata(L, &ctx);
-        cparse_begin(str, len, ar.currentline - 1);
+        cparse_begin(L, &cp, str, len, ar.currentline - 1);
         status = lua_pcall(L, 1, 0, 0);
-        cparse_end();
+        cparse_end(&cp);
 
         if (status) {
             lua_error(L);

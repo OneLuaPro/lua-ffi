@@ -161,6 +161,41 @@ assert(ffi.sizeof("enum wintest_color") == 4)
 print("   PASSED")
 print("Done.\n")
 
+-- Every lane has its own Lua state and its own thread
+print("Testing several lanes at the same time ...")
+local lanes = require "lanes".configure()
+local function worker(id)
+   local ffi = require "ffi"
+   for i = 1, 500 do
+      ffi.cdef(string.format([[
+         typedef struct { int id; char text[%d]; } lane%d_%d;
+         int lane_f%d_%d(int a, const char *b);
+      ]], i, id, i, id, i))
+      local data = ffi.new(string.format("lane%d_%d", id, i))
+      data.id = id
+      assert(data.id == id and ffi.sizeof(data) >= i + 4)
+      assert(ffi.sizeof("int[7]") == 28)
+      local ok, msg = pcall(ffi.new, "missing" .. id)
+      assert(not ok and msg:find("'missing" .. id .. "'", 1, true), msg)
+      local lib = ffi.load("kernel32")
+      if i == 1 then
+         ffi.cdef("unsigned long GetCurrentThreadId(void);")
+      end
+      assert(lib.GetCurrentThreadId() == ffi.C.GetCurrentThreadId())
+   end
+   return id
+end
+local running = {}
+for id = 1, 4 do
+   running[id] = lanes.gen("*", worker)(id)
+end
+for id = 1, 4 do
+   -- an error in the lane is raised again here
+   assert(running[id][1] == id)
+end
+print("   PASSED")
+print("Done.\n")
+
 
 -- DLL load and usage
 local dllfile <const> = "C:/Windows/System32/nicaiu.dll"

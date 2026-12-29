@@ -3,12 +3,12 @@
 %option noyy_scan_string
 %option noyyget_in noyyset_in noyyget_out noyyset_out
 %option noyyget_debug noyyset_debug
+%option reentrant extra-type="const char *"
 
 %x COMMENT
 
 %{
 #include "token.h"
-char *lex_err;
 %}
 
 %%
@@ -16,7 +16,7 @@ char *lex_err;
 "/*"                    { BEGIN(COMMENT); }
 <COMMENT>"*/"           { BEGIN(INITIAL); }
 <COMMENT>([^*]|\n)+|.
-<COMMENT><<EOF>>        { lex_err = "Unterminated comment"; return 0; }
+<COMMENT><<EOF>>        { yyextra = "Unterminated comment"; return 0; }
 "//".*\n                { /* skip for single line comment */ }
 
 0[xX][0-9a-fA-F]+[uUlL]* { return TOK_INTEGER; }
@@ -78,5 +78,5 @@ char *lex_err;
 [_a-zA-Z][_a-zA-Z0-9]*  { return TOK_NAME; }
 "..."                   { return TOK_VAL; }
 [ \t\n]+                { /* ignore all spaces */ }
-.                       { lex_err = "Unrecognized character"; return 0; }
+.                       { yyextra = "Unrecognized character"; return 0; }
 <<EOF>>                 { return 0; }
